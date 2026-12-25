@@ -1615,4 +1615,4 @@ with tab_secu:
 
     st.divider()
     c_sec1, c_sec2 = st.columns(2)
-    if c_sec1.button(
+    if c_sec1.button()
