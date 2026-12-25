@@ -376,23 +376,37 @@ def _get_mail_api_config() -> dict:
 
 def envoyer_code_verification(
     destinataires: list[str], code: str, objet: str = "Code de vérification"
-) -> bool:
+) -> tuple[bool, str]:
     cfg = _get_mail_api_config()
     emails = [e.strip().lower() for e in destinataires if e and "@" in e]
-    if not (cfg["api_key"] and cfg["from_addr"] and emails):
-        return False
+    api_key = cfg["api_key"]
+    from_raw = cfg["from_addr"]
+
+    if not api_key or not from_raw:
+        return False, "Clé API Brevo ou expéditeur manquant ([mail_api] / MAIL_API_KEY / MAIL_FROM)."
+    if not emails:
+        return False, "Aucun e-mail destinataire valide."
+
+    # Supporte "Nom <email@domaine.com>" ou "email@domaine.com"
+    if "<" in from_raw and ">" in from_raw:
+        sender_name = from_raw.split("<", 1)[0].strip().strip('"') or "Portail scolaire"
+        sender_email = from_raw.split("<", 1)[1].split(">", 1)[0].strip()
+    else:
+        sender_name = "Portail scolaire"
+        sender_email = from_raw.strip()
 
     texte = f"Code de vérification : {code}\nValide pendant 5 minutes.\n\nPortail scolaire"
-    url = "https://api.resend.com/emails"
+    url = "https://api.brevo.com/v3/smtp/email"
     payload = {
-        "from": cfg["from_addr"],
-        "to": emails,
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": addr} for addr in emails],
         "subject": f"{objet} — Portail scolaire",
-        "text": texte,
+        "textContent": texte,
     }
     headers = {
-        "Authorization": f"Bearer {cfg['api_key']}",
+        "api-key": api_key,
         "Content-Type": "application/json",
+        "accept": "application/json",
     }
 
     req = urllib.request.Request(
@@ -404,13 +418,14 @@ def envoyer_code_verification(
     ctx = _build_ssl_context()
     try:
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-            return 200 <= resp.status < 300
+            if 200 <= resp.status < 300:
+                return True, "OK"
+            return False, f"Brevo HTTP {resp.status}"
     except urllib.error.HTTPError as exc:
-        print(f"[MAIL_API_HTTP] {exc.code} : {exc.read().decode('utf-8', errors='ignore')}")
-        return False
+        detail = exc.read().decode("utf-8", errors="ignore")
+        return False, f"Brevo HTTP {exc.code} : {detail}"
     except Exception as exc:
-        print(f"[MAIL_API_ERR] {exc}")
-        return False
+        return False, f"Erreur réseau : {exc}"
 
 
 def sauvegarder_media(uploaded_file, prefix: str, ext_defaut: str) -> str | None:
