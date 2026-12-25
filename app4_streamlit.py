@@ -22,10 +22,18 @@ try:
 except Exception:  # pragma: no cover
     certifi = None
 
+try:
+    from PIL import Image, ImageDraw
+except Exception:  # pragma: no cover
+    Image = None
+    ImageDraw = None
+
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets"
 
+
 def build_favicon_image(size: int = 128):
+    """Dessine un emblème scolaire sans texte en mémoire pour l'onglet navigateur."""
     if Image is None or ImageDraw is None:
         return "🎓"
     img = Image.new("RGBA", (size, size), (255, 255, 255, 255))
@@ -68,6 +76,8 @@ def build_favicon_image(size: int = 128):
         fill=(250, 204, 21, 255),
     )
     return img
+
+
 def resolve_logo_path() -> Path | None:
     candidats = [
         ASSETS_DIR / "logo_portail.png",
@@ -79,35 +89,24 @@ def resolve_logo_path() -> Path | None:
     for p in candidats:
         if p.exists() and p.is_file():
             return p
-    if ASSETS_DIR.exists():
-        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
-            matches = sorted(ASSETS_DIR.glob(ext))
-            if matches:
-                return matches[0]
     return None
 
 
-LOGO_PATH = resolve_logo_path()
-
-
-def img_to_data_uri(path: Path | None) -> str | None:
-    if path is None or not path.exists():
+def pil_to_data_uri(img) -> str | None:
+    if Image is None or not isinstance(img, Image.Image):
         return None
-    suffix = path.suffix.lower()
-    mime_map = {
-        ".webp": "image/webp",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".svg": "image/svg+xml",
-    }
-    mime = mime_map.get(suffix, "image/png")
-    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{b64}"
 
+
+FAVICON_IMG = build_favicon_image(128)
+LOGO_FILE = resolve_logo_path()
 
 st.set_page_config(
     page_title="Portail scolaire",
-    page_icon=str(LOGO_PATH) if LOGO_PATH is not None else None,
+    page_icon=FAVICON_IMG,
     layout="wide",
 )
 
@@ -131,25 +130,6 @@ st.markdown(
         padding-bottom: 1.5rem;
         max-width: 1480px;
     }
-    .ps-banner {
-        background: linear-gradient(120deg, #0f172a 0%, #1d4ed8 55%, #0284c7 100%);
-        color: #ffffff;
-        padding: 1.15rem 1.4rem;
-        border-radius: 14px;
-        margin-bottom: 1rem;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-    }
-    .ps-banner-title {
-        font-size: 1.45rem;
-        font-weight: 700;
-        margin: 0;
-        letter-spacing: -0.01em;
-    }
-    .ps-banner-sub {
-        font-size: 0.92rem;
-        opacity: 0.92;
-        margin: 0.25rem 0 0 0;
-    }
     .ps-card {
         background: #f8fafc;
         color: #0f172a;
@@ -158,50 +138,6 @@ st.markdown(
         border-radius: 10px;
         padding: 0.85rem 1rem;
         margin-bottom: 0.7rem;
-    }
-    .ps-auth-left {
-        min-height: 460px;
-        border-radius: 18px;
-        overflow: hidden;
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        color: #ffffff;
-        padding: 36px 28px;
-        background:
-            radial-gradient(circle at 88% 12%, rgba(255, 255, 255, 0.10) 0 125px, transparent 127px),
-            radial-gradient(circle at 10% 85%, rgba(255, 255, 255, 0.08) 0 140px, transparent 142px),
-            linear-gradient(145deg, #0f172a 0%, #1d4ed8 58%, #0284c7 100%);
-    }
-    .ps-auth-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        background: rgba(255, 255, 255, 0.14);
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        padding: 7px 14px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.6px;
-    }
-    .ps-auth-logo {
-        font-size: 44px;
-        line-height: 1.05;
-        font-weight: 850;
-        letter-spacing: -1.2px;
-        margin: 20px 0 8px;
-    }
-    .ps-auth-logo span {color: #38bdf8;}
-    .ps-auth-sub {
-        font-size: 15px;
-        line-height: 1.6;
-        color: #e0f2fe;
-        max-width: 380px;
-        margin-top: 12px;
     }
     .ps-auth-kicker {
         color: #1d4ed8;
@@ -242,7 +178,7 @@ ROSTERS_DIR = APP_DIR / "classes_csv"
 UPLOAD_DIR = APP_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
-CODE_TTL_SECONDS = 300  # 5 minutes
+CODE_TTL_SECONDS = 300
 
 SEMESTRES = ["1er semestre", "2ème semestre"]
 EVALUATIONS = ["1er devoir", "2ème devoir", "Composition"]
@@ -447,32 +383,17 @@ def envoyer_code_verification(
         return False
 
     texte = f"Code de vérification : {code}\nValide pendant 5 minutes.\n\nPortail scolaire"
-
-    if cfg["provider"] == "brevo":
-        url = "https://api.brevo.com/v3/smtp/email"
-        payload = {
-            "sender": {"email": cfg["from_addr"], "name": "Portail scolaire"},
-            "to": [{"email": e} for e in emails],
-            "subject": f"{objet} — Portail scolaire",
-            "textContent": texte,
-        }
-        headers = {
-            "api-key": cfg["api_key"],
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-    else:
-        url = "https://api.resend.com/emails"
-        payload = {
-            "from": cfg["from_addr"],
-            "to": emails,
-            "subject": f"{objet} — Portail scolaire",
-            "text": texte,
-        }
-        headers = {
-            "Authorization": f"Bearer {cfg['api_key']}",
-            "Content-Type": "application/json",
-        }
+    url = "https://api.resend.com/emails"
+    payload = {
+        "from": cfg["from_addr"],
+        "to": emails,
+        "subject": f"{objet} — Portail scolaire",
+        "text": texte,
+    }
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
 
     req = urllib.request.Request(
         url,
@@ -546,6 +467,11 @@ def ensure_school_account(data: dict) -> None:
         save_data(data)
 
 
+def save_data(data: dict) -> None:
+    ensure_school_structures(data)
+    DATA_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def load_data() -> dict:
     if not DATA_PATH.exists():
         DATA_PATH.write_text(json.dumps(DEFAULT_DATA, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -555,11 +481,6 @@ def load_data() -> dict:
     ensure_school_structures(data)
     ensure_school_account(data)
     return data
-
-
-def save_data(data: dict) -> None:
-    ensure_school_structures(data)
-    DATA_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def normaliser_cours(raw) -> list[dict]:
@@ -953,8 +874,10 @@ def render_banner(titre: str, sous_titre: str) -> None:
     with st.container(border=True):
         c_logo, c_txt = st.columns([1.2, 7], vertical_alignment="center")
         with c_logo:
-            if LOGO_PATH is not None:
-                st.image(str(LOGO_PATH), width=76)
+            if LOGO_FILE is not None:
+                st.image(str(LOGO_FILE), width=76)
+            else:
+                st.image(FAVICON_IMG, width=64)
         with c_txt:
             st.markdown(f"### {titre_safe}")
             st.caption(sous_titre_safe)
@@ -1204,17 +1127,12 @@ if st.session_state.current_user is None:
     else:
         left, right = st.columns([1, 1], gap="medium")
         with left:
-            if LOGO_PATH is not None:
-                with st.container(border=True):
-                    st.image(str(LOGO_PATH), use_container_width=True)
-                    st.caption("Informations, emplois du temps, notes, encadrement et bulletins.")
-            else:
-                st.markdown(
-                    '<div class="ps-auth-left"><div class="ps-auth-badge">ESPACE SCOLAIRE OFFICIEL</div>'
-                    '<div class="ps-auth-logo">Portail <span>scolaire</span></div>'
-                    '<div class="ps-auth-sub">Informations, emplois du temps, notes, encadrement et bulletins.</div></div>',
-                    unsafe_allow_html=True,
-                )
+            with st.container(border=True):
+                if LOGO_FILE is not None:
+                    st.image(str(LOGO_FILE), use_container_width=True)
+                else:
+                    st.image(FAVICON_IMG, width=180)
+                st.caption("Informations, emplois du temps, notes, encadrement et bulletins.")
         with right:
             with st.container(border=True):
                 if flash:
