@@ -1720,4 +1720,137 @@ if tab_admin is not None:
         st.subheader("Paramètres de l'établissement")
         s_cfg = data["school_settings"]
         sc1, sc2, sc3 = st.columns(3)
-        school_name = sc1.text_input("Nom de l'école", value=s_
+        school_name = sc1.text_input("Nom de l'école", value=s_cfg.get("school_name", ""), key="adm_school_name")
+        academic_year = sc2.text_input("Année scolaire", value=s_cfg.get("academic_year", "2026-2027"), key="adm_year")
+        director_title = sc3.text_input("Titre direction", value=s_cfg.get("director_title", "Le Directeur"), key="adm_dir")
+        inc_cond = st.checkbox(
+            "Inclure la conduite dans la moyenne générale",
+            value=bool(s_cfg.get("include_conduct_in_avg")),
+            key="adm_inc_cond",
+        )
+        if st.button("Enregistrer les paramètres", key="btn_save_school_cfg"):
+            s_cfg["school_name"] = school_name.strip() or "Établissement Scolaire"
+            s_cfg["academic_year"] = academic_year.strip() or "2026-2027"
+            s_cfg["director_title"] = director_title.strip() or "Le Directeur"
+            s_cfg["include_conduct_in_avg"] = inc_cond
+            save_data(data)
+            st.success("Paramètres enregistrés.")
+            st.rerun()
+
+        st.divider()
+        st.subheader("Import et matricules")
+        if ROSTERS_DIR.exists() and st.button("Importer le dossier classes_csv/*.csv", key="btn_imp_dir"):
+            rapport = importer_dossier_classes(data)
+            st.success(f"Import terminé : {rapport}")
+            st.rerun()
+
+        classe_import = st.selectbox("Classe cible", ALL_CLASSES, key="stu_imp_cls")
+        mode_import = st.radio(
+            "Source",
+            ["Fichier CSV", "Coller depuis Excel / Texte"],
+            horizontal=True,
+            key="stu_imp_mode",
+        )
+
+        if mode_import == "Fichier CSV":
+            csv_up = st.file_uploader(
+                "CSV (nom, prenom, date_naissance, optionnel : parent_user)",
+                type=["csv"],
+                key="stu_csv_cls",
+            )
+            if csv_up is not None and st.button("Générer les matricules", type="primary", key="btn_imp_csv_cls"):
+                df_in = pd.read_csv(io.BytesIO(csv_up.getvalue()), sep=None, engine="python")
+                df_in.columns = [str(c).strip().lower() for c in df_in.columns]
+                nb, crees = inscrire_lot_eleves(data, df_in.to_dict(orient="records"), classe_import)
+                if nb:
+                    st.success(f"{nb} matricule(s) généré(s) pour {classe_import}.")
+                    st.dataframe(pd.DataFrame(crees)[["matricule", "nom", "prenom", "date_naissance", "classe"]], use_container_width=True)
+                else:
+                    st.warning("Aucun nouvel élève ajouté.")
+        else:
+            texte_lot = st.text_area(
+                "Format : Nom;Prénom;Date de naissance",
+                height=140,
+                key="stu_txt_lot",
+            )
+            if st.button("Générer les matricules", type="primary", key="btn_imp_txt_cls"):
+                lignes_lot = []
+                for raw_line in texte_lot.splitlines():
+                    parts = [p.strip() for p in raw_line.replace("\t", ";").replace(",", ";").split(";")]
+                    if len(parts) >= 3:
+                        lignes_lot.append(
+                            {
+                                "nom": parts[0],
+                                "prenom": parts[1],
+                                "date_naissance": parts[2],
+                                "parent_user": parts[3] if len(parts) >= 4 else "",
+                            }
+                        )
+                nb, crees = inscrire_lot_eleves(data, lignes_lot, classe_import)
+                if nb:
+                    st.success(f"{nb} matricule(s) généré(s) pour {classe_import}.")
+                    st.dataframe(pd.DataFrame(crees)[["matricule", "nom", "prenom", "date_naissance", "classe"]], use_container_width=True)
+                else:
+                    st.warning("Aucun nouvel élève ajouté.")
+
+        if data.get("rosters"):
+            st.caption("Classes : " + ", ".join(sorted(data["rosters"].keys())))
+
+        if data["students"]:
+            rows_cls = [v for v in data["students"].values() if v.get("classe") == classe_import]
+            if rows_cls:
+                df_exp = pd.DataFrame(rows_cls)[["matricule", "nom", "prenom", "date_naissance", "classe", "statut"]]
+                st.download_button(
+                    f"Exporter {classe_import} (CSV)",
+                    data=df_exp.to_csv(index=False).encode("utf-8"),
+                    file_name=f"matricules_{classe_import.replace(' ', '_')}.csv",
+                    mime="text/csv",
+                    key="btn_exp_cls_csv",
+                )
+
+            rows_stu = [
+                {
+                    "matricule": m,
+                    "nom": v.get("nom"),
+                    "prenom": v.get("prenom"),
+                    "naissance": v.get("date_naissance"),
+                    "classe": v.get("classe"),
+                    "statut": v.get("statut"),
+                    "parents": ", ".join(v.get("tuteur_users") or []),
+                }
+                for m, v in sorted(data["students"].items())
+            ]
+            st.dataframe(pd.DataFrame(rows_stu), use_container_width=True)
+
+            tr1, tr2, tr3 = st.columns(3)
+            mat_tr = tr1.selectbox("Transférer / modifier", sorted(data["students"].keys()), key="stu_tr_mat")
+            nouvelle_cls = tr2.selectbox("Nouvelle classe", ALL_CLASSES, key="stu_tr_cls")
+            nouveau_statut = tr3.selectbox("Statut", STATUTS_ELEVE, key="stu_tr_stat")
+            if st.button("Mettre à jour la fiche élève", key="btn_upd_stu"):
+                ancienne_cls = data["students"][mat_tr].get("classe")
+                data["students"][mat_tr]["classe"] = nouvelle_cls
+                data["students"][mat_tr]["statut"] = nouveau_statut
+                for c_name in {c for c in (ancienne_cls, nouvelle_cls) if c}:
+                    data["rosters"][c_name] = {
+                        "updated_at": int(time.time()),
+                        "matricules": sorted(
+                            m for m, s in data["students"].items() if s.get("classe") == c_name
+                        ),
+                    }
+                save_data(data)
+                st.success(f"Fiche {mat_tr} mise à jour.")
+                st.rerun()
+
+        st.divider()
+        st.subheader("Comptes enregistrés")
+        users_rows = [
+            {
+                "utilisateur": k,
+                "role": v.get("role"),
+                "email": v.get("email"),
+                "eleve_id": v.get("eleve_id"),
+                "verifie": v.get("verified"),
+            }
+            for k, v in data.get("users", {}).items()
+        ]
+        st.dataframe(pd.DataFrame(users_rows), use_container_width=True)
