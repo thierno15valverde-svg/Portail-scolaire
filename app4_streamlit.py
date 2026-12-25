@@ -25,7 +25,49 @@ except Exception:  # pragma: no cover
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets"
 
+def build_favicon_image(size: int = 128):
+    if Image is None or ImageDraw is None:
+        return "🎓"
+    img = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(img)
 
+    pad = int(size * 0.06)
+    draw.rounded_rectangle(
+        [pad, pad, size - pad, size - pad],
+        radius=int(size * 0.22),
+        fill=(29, 78, 216, 255),
+    )
+
+    book_top = int(size * 0.54)
+    book_bot = int(size * 0.78)
+    draw.rounded_rectangle(
+        [int(size * 0.22), book_top, int(size * 0.78), book_bot],
+        radius=int(size * 0.06),
+        fill=(255, 255, 255, 255),
+    )
+    draw.line(
+        [(size // 2, book_top), (size // 2, book_bot)],
+        fill=(15, 23, 42, 255),
+        width=max(2, size // 32),
+    )
+
+    cx, cy = size // 2, int(size * 0.40)
+    dx, dy = int(size * 0.30), int(size * 0.14)
+    draw.polygon(
+        [(cx, cy - dy), (cx + dx, cy), (cx, cy + dy), (cx - dx, cy)],
+        fill=(56, 189, 248, 255),
+    )
+
+    draw.ellipse(
+        [
+            int(size * 0.68),
+            int(size * 0.52),
+            int(size * 0.78),
+            int(size * 0.62),
+        ],
+        fill=(250, 204, 21, 255),
+    )
+    return img
 def resolve_logo_path() -> Path | None:
     candidats = [
         ASSETS_DIR / "logo_portail.png",
