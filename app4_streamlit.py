@@ -874,23 +874,35 @@ def render_banner(titre: str, sous_titre: str) -> None:
     logo_uri = pil_to_data_uri(FAVICON_IMG)
     logo_src = str(LOGO_FILE) if LOGO_FILE is not None else logo_uri
 
-    with st.container(border=True):
-        if logo_src:
-            st.markdown(
-                f"""
-                <div style="display:flex;align-items:center;gap:12px;">
-                    <img src="{logo_src}" width="54" height="54" style="border-radius:10px;flex-shrink:0;" />
-                    <div>
-                        <div style="font-size:1.35rem;font-weight:700;line-height:1.2;">{titre_safe}</div>
-                        <div style="font-size:0.9rem;opacity:0.8;">{sous_titre_safe}</div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        else:
-            st.markdown(f"### {titre_safe}")
-            st.caption(sous_titre_safe)
+    img_html = (
+        f'<img src="{logo_src}" width="54" height="54" '
+        f'style="border-radius:10px;flex-shrink:0;background:#ffffff;padding:3px;" />'
+        if logo_src
+        else ""
+    )
+
+    st.markdown(
+        f"""
+        <div style="
+            display:flex;
+            align-items:center;
+            gap:12px;
+            background:linear-gradient(120deg, #0f172a 0%, #1d4ed8 55%, #0284c7 100%);
+            color:#ffffff;
+            padding:1rem 1.25rem;
+            border-radius:14px;
+            border:1px solid rgba(255, 255, 255, 0.16);
+            margin-bottom:1rem;
+        ">
+            {img_html}
+            <div>
+                <div style="font-size:1.35rem;font-weight:700;line-height:1.2;">{titre_safe}</div>
+                <div style="font-size:0.9rem;opacity:0.9;">{sous_titre_safe}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 data = load_data()
