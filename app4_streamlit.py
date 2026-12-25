@@ -1,4 +1,3 @@
-
 import base64
 import hashlib
 import hmac
@@ -23,11 +22,34 @@ try:
 except Exception:  # pragma: no cover
     certifi = None
 
-LOGO_PATH = Path("assets/logo_portail.png")
+APP_DIR = Path(__file__).resolve().parent
+ASSETS_DIR = APP_DIR / "assets"
 
 
-def img_to_data_uri(path: Path) -> str | None:
-    if not path.exists():
+def resolve_logo_path() -> Path | None:
+    candidats = [
+        ASSETS_DIR / "logo_portail.png",
+        ASSETS_DIR / "logo_portail.jpg",
+        ASSETS_DIR / "logo_portail.jpeg",
+        ASSETS_DIR / "logo_portail.webp",
+        APP_DIR / "logo_portail.png",
+    ]
+    for p in candidats:
+        if p.exists() and p.is_file():
+            return p
+    if ASSETS_DIR.exists():
+        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+            matches = sorted(ASSETS_DIR.glob(ext))
+            if matches:
+                return matches[0]
+    return None
+
+
+LOGO_PATH = resolve_logo_path()
+
+
+def img_to_data_uri(path: Path | None) -> str | None:
+    if path is None or not path.exists():
         return None
     suffix = path.suffix.lower()
     mime_map = {
@@ -43,7 +65,7 @@ def img_to_data_uri(path: Path) -> str | None:
 
 st.set_page_config(
     page_title="Portail scolaire",
-    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else None,
+    page_icon=str(LOGO_PATH) if LOGO_PATH is not None else None,
     layout="wide",
 )
 
@@ -173,9 +195,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-DATA_PATH = Path("portal_data.json")
-ROSTERS_DIR = Path("classes_csv")
-UPLOAD_DIR = Path("uploads")
+DATA_PATH = APP_DIR / "portal_data.json"
+ROSTERS_DIR = APP_DIR / "classes_csv"
+UPLOAD_DIR = APP_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 CODE_TTL_SECONDS = 300  # 5 minutes
@@ -887,9 +909,9 @@ def render_banner(titre: str, sous_titre: str) -> None:
     titre_safe = html.escape(titre)
     sous_titre_safe = html.escape(sous_titre)
     with st.container(border=True):
-        c_logo, c_txt = st.columns([1.1, 7], vertical_alignment="center")
+        c_logo, c_txt = st.columns([1.2, 7], vertical_alignment="center")
         with c_logo:
-            if LOGO_PATH.exists():
+            if LOGO_PATH is not None:
                 st.image(str(LOGO_PATH), width=76)
         with c_txt:
             st.markdown(f"### {titre_safe}")
@@ -1140,7 +1162,7 @@ if st.session_state.current_user is None:
     else:
         left, right = st.columns([1, 1], gap="medium")
         with left:
-            if LOGO_PATH.exists():
+            if LOGO_PATH is not None:
                 with st.container(border=True):
                     st.image(str(LOGO_PATH), use_container_width=True)
                     st.caption("Informations, emplois du temps, notes, encadrement et bulletins.")
