@@ -1116,7 +1116,7 @@ if st.session_state.current_user is None:
         with left:
             st.markdown(
                 """<div class="ps-auth-left">
-                    <div class="ps-auth-badge">ESPACE SCOLAIRE OFFICIEL</div>
+                    <div class="ps-auth-badge">ESPACE SCOLAIRE</div>
                     <div class="ps-auth-logo">Portail <span>scolaire</span></div>
                     <div class="ps-auth-sub">Informations, emplois du temps, notes, encadrement et bulletins.</div>
                 </div>""",
