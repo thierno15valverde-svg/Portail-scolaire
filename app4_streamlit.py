@@ -871,14 +871,24 @@ def importer_dossier_classes(data: dict) -> dict[str, int]:
 def render_banner(titre: str, sous_titre: str) -> None:
     titre_safe = html.escape(titre)
     sous_titre_safe = html.escape(sous_titre)
+    logo_uri = pil_to_data_uri(FAVICON_IMG)
+    logo_src = str(LOGO_FILE) if LOGO_FILE is not None else logo_uri
+
     with st.container(border=True):
-        c_logo, c_txt = st.columns([1.2, 7], vertical_alignment="center")
-        with c_logo:
-            if LOGO_FILE is not None:
-                st.image(str(LOGO_FILE), width=76)
-            else:
-                st.image(FAVICON_IMG, width=64)
-        with c_txt:
+        if logo_src:
+            st.markdown(
+                f"""
+                <div style="display:flex;align-items:center;gap:12px;">
+                    <img src="{logo_src}" width="54" height="54" style="border-radius:10px;flex-shrink:0;" />
+                    <div>
+                        <div style="font-size:1.35rem;font-weight:700;line-height:1.2;">{titre_safe}</div>
+                        <div style="font-size:0.9rem;opacity:0.8;">{sous_titre_safe}</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        else:
             st.markdown(f"### {titre_safe}")
             st.caption(sous_titre_safe)
 
