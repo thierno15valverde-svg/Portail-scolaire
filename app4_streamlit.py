@@ -37,7 +37,110 @@ except Exception:  # pragma: no cover
 
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets"
+DATA_PATH = APP_DIR / "portal_data.json"
+ROSTERS_DIR = APP_DIR / "classes_csv"
+UPLOAD_DIR = APP_DIR / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+
 DB_DOC_KEY = "main_portal"
+CODE_TTL_SECONDS = 300
+DEFAULT_CACHE_TTL = 15.0
+
+SEMESTRES = ["1er semestre", "2ème semestre"]
+EVALUATIONS = ["1er devoir", "2ème devoir", "Composition"]
+JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"]
+HEURES_COURS = [
+    "07:00", "08:00", "09:00", "10:00", "11:00", "12:00",
+    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00",
+]
+TYPES_INFO = ["Exercice", "Évaluation", "Annulation", "Annonce"]
+STATUTS_ELEVE = ["actif", "transfere", "diplome"]
+SCHOOL_ROLES = ("Établissement", "Admin")
+
+CLASSES_PAR_CYCLE = {
+    "Collège": ["6e", "5e", "4e", "3e"],
+    "Lycée": [
+        "2nde S", "2nde L", "1ère S1", "TS1",
+        "1ère S2", "TS2", "1ère L2", "TL2",
+    ],
+}
+ALL_CLASSES = [c for lst in CLASSES_PAR_CYCLE.values() for c in lst]
+
+MATIERES_BASE = {
+    "6e": ["Maths", "PC", "SVT", "HG", "Rédaction", "TSQ", "Dictée", "Informatique", "Anglais", "Espagnol/Arabe"],
+    "5e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
+    "4e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
+    "3e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
+    "2nde S": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
+    "2nde L": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
+    "1ère S1": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT"],
+    "TS1": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT"],
+    "1ère S2": ["Maths", "PC", "SVT", "Français", "Anglais", "Espagnol/Arabe/Allemand/Russe", "HG", "EPS"],
+    "TS2": ["Maths", "PC", "SVT", "Philosophie", "Anglais", "HG", "Français", "EPS"],
+    "1ère L2": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
+    "TL2": ["Français", "PC", "HG", "Anglais", "Maths", "SVT", "Philosophie", "Espagnol/Arabe/Allemand/Russe"],
+}
+
+COEFFS_PAR_CLASSE = {
+    "6e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1, "Anglais": 2, "Espagnol/Arabe": 1},
+    "5e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
+    "4e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
+    "3e": {"Maths": 4, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
+    "2nde S": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 4, "Espagnol/Arabe/Allemand/Russe": 1},
+    "2nde L": {"Français": 4, "PC": 2, "HG": 3, "Anglais": 3, "Maths": 2, "EPS": 1, "SVT": 2, "Espagnol/Arabe/Allemand/Russe": 2},
+    "1ère S1": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 2},
+    "TS1": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 2},
+    "1ère S2": {"Maths": 5, "PC": 6, "SVT": 6, "Français": 3, "Anglais": 2, "Espagnol/Arabe/Allemand/Russe": 1, "HG": 2, "EPS": 1},
+    "TS2": {"Maths": 5, "PC": 6, "SVT": 6, "Philosophie": 2, "Anglais": 2, "HG": 2, "Français": 3, "EPS": 1},
+    "1ère L2": {"Français": 4, "PC": 2, "HG": 3, "Anglais": 3, "Maths": 2, "EPS": 1, "SVT": 2, "Espagnol/Arabe/Allemand/Russe": 2},
+    "TL2": {"Français": 4, "PC": 2, "HG": 4, "Anglais": 3, "Maths": 2, "SVT": 2, "Philosophie": 5, "Espagnol/Arabe/Allemand/Russe": 2},
+}
+
+TOUTES_MATIERES = sorted(
+    {m for lst in MATIERES_BASE.values() for m in lst} | {"Arabe", "Philosophie"}
+)
+
+DEFAULT_SCHOOL_SETTINGS = {
+    "school_name": "Établissement Scolaire",
+    "academic_year": "2026-2027",
+    "director_title": "Le Proviseur / Directeur",
+    "include_conduct_in_avg": False,
+    "conduct_coeff": 1,
+}
+
+DEFAULT_DATA = {
+    "infos": [],
+    "official_schedule": {"6e": []},
+    "student_schedules": {},
+    "personal_grades": {},
+    "official_grades": {},
+    "users": {},
+    "pending_users": {},
+    "school_settings": dict(DEFAULT_SCHOOL_SETTINGS),
+    "students": {},
+    "rosters": {},
+    "conduct_logs": {},
+    "report_cards": {},
+}
+
+PREFIXES_SESSION_A_PURGER = (
+    "historique",
+    "info_",
+    "edt_",
+    "notes_",
+    "calc_",
+    "note_",
+    "btn_",
+    "adm_",
+    "ctx_",
+    "rec_",
+    "pwd_",
+    "off_",
+    "vue_",
+    "bul_",
+    "stu_",
+    "cond_",
+)
 
 
 def build_favicon_image(size: int = 128):
@@ -75,12 +178,7 @@ def build_favicon_image(size: int = 128):
     )
 
     draw.ellipse(
-        [
-            int(size * 0.68),
-            int(size * 0.52),
-            int(size * 0.78),
-            int(size * 0.62),
-        ],
+        [int(size * 0.68), int(size * 0.52), int(size * 0.78), int(size * 0.62)],
         fill=(250, 204, 21, 255),
     )
     return img
@@ -179,109 +277,6 @@ st.markdown(
     </style>
     """,
     unsafe_allow_html=True,
-)
-
-DATA_PATH = APP_DIR / "portal_data.json"
-ROSTERS_DIR = APP_DIR / "classes_csv"
-UPLOAD_DIR = APP_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
-
-CODE_TTL_SECONDS = 300
-
-SEMESTRES = ["1er semestre", "2ème semestre"]
-EVALUATIONS = ["1er devoir", "2ème devoir", "Composition"]
-JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"]
-HEURES_COURS = [
-    "07:00", "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00",
-]
-TYPES_INFO = ["Exercice", "Évaluation", "Annulation", "Annonce"]
-STATUTS_ELEVE = ["actif", "transfere", "diplome"]
-SCHOOL_ROLES = ("Établissement", "Admin")
-
-CLASSES_PAR_CYCLE = {
-    "Collège": ["6e", "5e", "4e", "3e"],
-    "Lycée": [
-        "2nde S", "2nde L", "1ère S1", "TS1",
-        "1ère S2", "TS2", "1ère L2", "TL2",
-    ],
-}
-ALL_CLASSES = [c for lst in CLASSES_PAR_CYCLE.values() for c in lst]
-
-MATIERES_BASE = {
-    "6e": ["Maths", "PC", "SVT", "HG", "Rédaction", "TSQ", "Dictée", "Informatique", "Anglais", "Espagnol/Arabe"],
-    "5e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
-    "4e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
-    "3e": ["Maths", "PC", "SVT", "HG", "Anglais", "Espagnol/Arabe", "Rédaction", "TSQ", "Dictée", "Informatique"],
-    "2nde S": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
-    "2nde L": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
-    "1ère S1": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT"],
-    "TS1": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT"],
-    "1ère S2": ["Maths", "PC", "SVT", "Français", "Anglais", "Espagnol/Arabe/Allemand/Russe", "HG", "EPS"],
-    "TS2": ["Maths", "PC", "SVT", "Philosophie", "Anglais", "HG", "Français", "EPS"],
-    "1ère L2": ["Français", "PC", "HG", "Anglais", "Maths", "EPS", "SVT", "Espagnol/Arabe/Allemand/Russe"],
-    "TL2": ["Français", "PC", "HG", "Anglais", "Maths", "SVT", "Philosophie", "Espagnol/Arabe/Allemand/Russe"],
-}
-
-COEFFS_PAR_CLASSE = {
-    "6e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1, "Anglais": 2, "Espagnol/Arabe": 1},
-    "5e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
-    "4e": {"Maths": 3, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
-    "3e": {"Maths": 4, "PC": 2, "SVT": 2, "HG": 2, "Anglais": 2, "Espagnol/Arabe": 1, "Rédaction": 2, "TSQ": 1, "Dictée": 1, "Informatique": 1},
-    "2nde S": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 4, "Espagnol/Arabe/Allemand/Russe": 1},
-    "2nde L": {"Français": 4, "PC": 2, "HG": 3, "Anglais": 3, "Maths": 2, "EPS": 1, "SVT": 2, "Espagnol/Arabe/Allemand/Russe": 2},
-    "1ère S1": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 2},
-    "TS1": {"Français": 3, "PC": 5, "HG": 2, "Anglais": 2, "Maths": 5, "EPS": 1, "SVT": 2},
-    "1ère S2": {"Maths": 5, "PC": 6, "SVT": 6, "Français": 3, "Anglais": 2, "Espagnol/Arabe/Allemand/Russe": 1, "HG": 2, "EPS": 1},
-    "TS2": {"Maths": 5, "PC": 6, "SVT": 6, "Philosophie": 2, "Anglais": 2, "HG": 2, "Français": 3, "EPS": 1},
-    "1ère L2": {"Français": 4, "PC": 2, "HG": 3, "Anglais": 3, "Maths": 2, "EPS": 1, "SVT": 2, "Espagnol/Arabe/Allemand/Russe": 2},
-    "TL2": {"Français": 4, "PC": 2, "HG": 4, "Anglais": 3, "Maths": 2, "SVT": 2, "Philosophie": 5, "Espagnol/Arabe/Allemand/Russe": 2},
-}
-
-TOUTES_MATIERES = sorted(
-    {m for lst in MATIERES_BASE.values() for m in lst} | {"Arabe", "Philosophie"}
-)
-
-DEFAULT_SCHOOL_SETTINGS = {
-    "school_name": "Établissement Scolaire",
-    "academic_year": "2026-2027",
-    "director_title": "Le Proviseur / Directeur",
-    "include_conduct_in_avg": False,
-    "conduct_coeff": 1,
-}
-
-DEFAULT_DATA = {
-    "infos": [],
-    "official_schedule": {"6e": []},
-    "student_schedules": {},
-    "personal_grades": {},
-    "official_grades": {},
-    "users": {},
-    "pending_users": {},
-    "school_settings": dict(DEFAULT_SCHOOL_SETTINGS),
-    "students": {},
-    "rosters": {},
-    "conduct_logs": {},
-    "report_cards": {},
-}
-
-PREFIXES_SESSION_A_PURGER = (
-    "historique",
-    "info_",
-    "edt_",
-    "notes_",
-    "calc_",
-    "note_",
-    "btn_",
-    "adm_",
-    "ctx_",
-    "rec_",
-    "pwd_",
-    "off_",
-    "vue_",
-    "bul_",
-    "stu_",
-    "cond_",
 )
 
 
@@ -496,7 +491,7 @@ def _get_database_url() -> str:
 def _db_connect(db_url: str):
     if psycopg is None:
         raise RuntimeError("psycopg n'est pas installé.")
-    return psycopg.connect(db_url, connect_timeout=10)
+    return psycopg.connect(db_url, connect_timeout=10, prepare_threshold=None)
 
 
 def _init_db_if_needed(db_url: str) -> None:
@@ -514,6 +509,12 @@ def _init_db_if_needed(db_url: str) -> None:
         conn.commit()
 
 
+@st.cache_resource(show_spinner=False)
+def _init_db_once(db_url: str) -> bool:
+    _init_db_if_needed(db_url)
+    return True
+
+
 def _normalize_data_dict(raw: dict | None) -> dict:
     data = json.loads(json.dumps(DEFAULT_DATA))
     if isinstance(raw, dict):
@@ -523,7 +524,7 @@ def _normalize_data_dict(raw: dict | None) -> dict:
     return data
 
 
-def ensure_school_account(data: dict, persist: bool = True) -> None:
+def ensure_school_account(data: dict, persist: bool = False) -> bool:
     users = data.setdefault("users", {})
     school_user, school_email, school_pass = _get_school_admin_config()
     if school_user and school_user not in users and school_pass:
@@ -544,6 +545,8 @@ def ensure_school_account(data: dict, persist: bool = True) -> None:
         }
         if persist:
             save_data(data)
+        return True
+    return False
 
 
 def save_data(data: dict) -> None:
@@ -554,9 +557,11 @@ def save_data(data: dict) -> None:
             json.dumps(data, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        st.session_state["portal_data_cache"] = data
+        st.session_state["portal_data_ts"] = time.time()
         return
 
-    _init_db_if_needed(db_url)
+    _init_db_once(db_url)
     with _db_connect(db_url) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -570,9 +575,16 @@ def save_data(data: dict) -> None:
                 (DB_DOC_KEY, Jsonb(data)),
             )
         conn.commit()
+    st.session_state["portal_data_cache"] = data
+    st.session_state["portal_data_ts"] = time.time()
 
 
-def load_data() -> dict:
+def load_data(force_refresh: bool = False, ttl_seconds: float = DEFAULT_CACHE_TTL) -> dict:
+    cached = st.session_state.get("portal_data_cache")
+    cached_ts = float(st.session_state.get("portal_data_ts", 0.0))
+    if not force_refresh and isinstance(cached, dict) and (time.time() - cached_ts) < ttl_seconds:
+        return cached
+
     db_url = _get_database_url()
     if not db_url or psycopg is None:
         if not DATA_PATH.exists():
@@ -583,10 +595,12 @@ def load_data() -> dict:
         raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
         data = _normalize_data_dict(raw)
         ensure_school_account(data, persist=True)
+        st.session_state["portal_data_cache"] = data
+        st.session_state["portal_data_ts"] = time.time()
         return data
 
     try:
-        _init_db_if_needed(db_url)
+        _init_db_once(db_url)
         with _db_connect(db_url) as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -601,7 +615,11 @@ def load_data() -> dict:
             save_data(data)
         else:
             data = _normalize_data_dict(row[0])
-            ensure_school_account(data, persist=True)
+            if ensure_school_account(data, persist=False):
+                save_data(data)
+
+        st.session_state["portal_data_cache"] = data
+        st.session_state["portal_data_ts"] = time.time()
         return data
     except Exception as exc:
         st.warning(f"Base PostgreSQL temporairement inaccessible ({exc}). Repli local.")
@@ -881,22 +899,23 @@ def construire_bulletin_eleve(data: dict, matricule: str, semestre: str) -> dict
 
 
 def generer_bulletin_html(settings: dict, bulletin: dict, decision: str = "") -> str:
+    esc = html.escape
     rows_html = "".join(
-        f"<tr><td>{r['Matière']}</td><td>{r['Note / 20']:.2f}</td><td>{r['Coeff.']}</td>"
-        f"<td>{r['Points']:.2f}</td><td>{r['Appréciation']}</td></tr>"
+        f"<tr><td>{esc(str(r['Matière']))}</td><td>{r['Note / 20']:.2f}</td><td>{r['Coeff.']}</td>"
+        f"<td>{r['Points']:.2f}</td><td>{esc(str(r['Appréciation']))}</td></tr>"
         for r in bulletin["lignes"]
     )
-    obs_txt = " ; ".join(bulletin["encadrement"]["observations"]) or "Aucune observation."
+    enc = bulletin["encadrement"]
+    obs_txt = esc(" ; ".join(enc["observations"]) or "Aucune observation.")
     moy_txt = f"{bulletin['moyenne']:.2f} / 20" if bulletin["moyenne"] is not None else "—"
     rang_txt = f"{bulletin['rang']} / {bulletin['effectif']}" if bulletin["rang"] else "—"
     moy_cls_txt = f"{bulletin['moyenne_classe']:.2f} / 20" if bulletin["moyenne_classe"] is not None else "—"
-    enc = bulletin["encadrement"]
 
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Bulletin — {bulletin['identite']}</title>
+<title>Bulletin — {esc(bulletin['identite'])}</title>
 <style>
 body {{ font-family: Arial, sans-serif; margin: 28px; color: #0f172a; }}
 .hdr {{ display: flex; justify-content: space-between; border-bottom: 2px solid #1d4ed8; padding-bottom: 10px; }}
@@ -909,17 +928,17 @@ th {{ background: #eff6ff; }}
 <body>
 <div class="hdr">
   <div>
-    <h2 style="margin:0;">{settings.get('school_name', 'Établissement Scolaire')}</h2>
-    <div>Année scolaire : {settings.get('academic_year', '2026-2027')}</div>
+    <h2 style="margin:0;">{esc(str(settings.get('school_name', 'Établissement Scolaire')))}</h2>
+    <div>Année scolaire : {esc(str(settings.get('academic_year', '2026-2027')))}</div>
   </div>
   <div style="text-align:right;">
     <strong>BULLETIN SCOLAIRE</strong><br>
-    {bulletin['semestre']}
+    {esc(bulletin['semestre'])}
   </div>
 </div>
-<p><strong>Élève :</strong> {bulletin['identite']} &nbsp;|&nbsp;
-   <strong>Matricule :</strong> {bulletin['matricule']} &nbsp;|&nbsp;
-   <strong>Classe :</strong> {bulletin['classe'] or '—'}</p>
+<p><strong>Élève :</strong> {esc(bulletin['identite'])} &nbsp;|&nbsp;
+   <strong>Matricule :</strong> {esc(bulletin['matricule'])} &nbsp;|&nbsp;
+   <strong>Classe :</strong> {esc(bulletin['classe'] or '—')}</p>
 <table>
   <thead><tr><th>Matière</th><th>Note / 20</th><th>Coeff.</th><th>Points</th><th>Appréciation</th></tr></thead>
   <tbody>{rows_html}</tbody>
@@ -930,9 +949,9 @@ th {{ background: #eff6ff; }}
   <strong>Moyenne classe :</strong> {moy_cls_txt}<br>
   <strong>Encadrement :</strong> Abs. NJ {enc['absences_nj']} — Abs. J {enc['absences_j']} — Retards {enc['retards']} — Conduite {enc['note_conduite']:.2f}/20<br>
   <strong>Observations :</strong> {obs_txt}<br>
-  <strong>Décision du conseil :</strong> {decision or '—'}
+  <strong>Décision du conseil :</strong> {esc(decision or '—')}
 </div>
-<p style="margin-top:24px;text-align:right;"><em>{settings.get('director_title', 'Le Directeur')}</em></p>
+<p style="margin-top:24px;text-align:right;"><em>{esc(str(settings.get('director_title', 'Le Directeur')))}</em></p>
 </body>
 </html>"""
 
@@ -1340,7 +1359,6 @@ if st.session_state.get("_role_actif") != role:
 eleve_id = u_name if role == "Élève" else user_rec.get("eleve_id", "")
 prof_matiere = user_rec.get("matiere", "")
 prof_classes = user_rec.get("classes", [])
-prof_jours = user_rec.get("jours_cours", [])
 is_school_admin = role in SCHOOL_ROLES
 
 col_info, col_logout = st.columns([5, 1.5])
@@ -1350,13 +1368,23 @@ with col_info:
 with col_logout:
     if role in ("Parent", "Établissement", "Admin"):
         eleve_id = st.text_input("Matricule / ID élève", value=eleve_id, key="ctx_eleve_id_top").strip()
+    if st.button("Actualiser", key="btn_refresh_top", use_container_width=True):
+        data = load_data(force_refresh=True)
+        st.rerun()
     if st.button("Déconnexion", key="btn_logout_top", use_container_width=True):
         purger_etat_role()
         st.session_state.current_user = None
         st.session_state["auth_step"] = "gate"
         st.rerun()
 
-onglets = ["Informations", "Emploi du temps", "Notes", "Calculateur de moyenne", "Bulletins & Encadrement", "Sécurité"]
+onglets = [
+    "Informations",
+    "Emploi du temps",
+    "Notes",
+    "Calculateur de moyenne",
+    "Bulletins & Encadrement",
+    "Sécurité",
+]
 if is_school_admin:
     onglets.append("Établissement")
 
@@ -1442,10 +1470,7 @@ with tab_infos:
 
 with tab_edt:
     st.subheader("Emploi du temps")
-    classes_edt = list(data.get("official_schedule", {}).keys()) or list(ALL_CLASSES)
-    for c in ALL_CLASSES:
-        if c not in classes_edt:
-            classes_edt.append(c)
+    classes_edt = list(dict.fromkeys(list(data.get("official_schedule", {}).keys()) + ALL_CLASSES))
     classe_edt = st.selectbox("Classe", classes_edt, key=f"edt_cls_{role}")
     liste_cours = normaliser_cours(data.get("official_schedule", {}).get(classe_edt, []))
     liste_cours_visibles = (
@@ -1483,8 +1508,9 @@ with tab_edt:
                     "salle": salle_c.strip(),
                 }
                 data.setdefault("official_schedule", {}).setdefault(classe_edt, [])
-                data["official_schedule"][classe_edt] = normaliser_cours(data["official_schedule"][classe_edt])
-                data["official_schedule"][classe_edt].append(nouveau_cours)
+                data["official_schedule"][classe_edt] = (
+                    normaliser_cours(data["official_schedule"][classe_edt]) + [nouveau_cours]
+                )
                 save_data(data)
                 st.rerun()
             else:
