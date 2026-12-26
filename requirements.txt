@@ -1,4 +1,1 @@
-pandas
-Pillow
-psycopg[binary]
-streamlit
+
