@@ -28,8 +28,16 @@ except Exception:  # pragma: no cover
     Image = None
     ImageDraw = None
 
+try:
+    import psycopg
+    from psycopg.types.json import Jsonb
+except Exception:  # pragma: no cover
+    psycopg = None
+    Jsonb = None
+
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets"
+DB_DOC_KEY = "main_portal"
 
 
 def build_favicon_image(size: int = 128):
@@ -368,7 +376,7 @@ def _get_mail_api_config() -> dict:
         cfg = {}
 
     return {
-        "provider": str(cfg.get("provider") or os.getenv("MAIL_PROVIDER", "resend")).strip().lower(),
+        "provider": str(cfg.get("provider") or os.getenv("MAIL_PROVIDER", "brevo")).strip().lower(),
         "api_key": str(cfg.get("api_key") or os.getenv("MAIL_API_KEY", "")).strip(),
         "from_addr": str(cfg.get("from_addr") or os.getenv("MAIL_FROM", "")).strip(),
     }
@@ -381,33 +389,47 @@ def envoyer_code_verification(
     emails = [e.strip().lower() for e in destinataires if e and "@" in e]
     api_key = cfg["api_key"]
     from_raw = cfg["from_addr"]
+    provider = cfg["provider"]
 
     if not api_key or not from_raw:
-        return False, "Clé API Brevo ou expéditeur manquant ([mail_api] / MAIL_API_KEY / MAIL_FROM)."
+        return False, "Clé API ou expéditeur manquant ([mail_api] / MAIL_API_KEY / MAIL_FROM)."
     if not emails:
         return False, "Aucun e-mail destinataire valide."
 
-    # Supporte "Nom <email@domaine.com>" ou "email@domaine.com"
-    if "<" in from_raw and ">" in from_raw:
-        sender_name = from_raw.split("<", 1)[0].strip().strip('"') or "Portail scolaire"
-        sender_email = from_raw.split("<", 1)[1].split(">", 1)[0].strip()
-    else:
-        sender_name = "Portail scolaire"
-        sender_email = from_raw.strip()
-
     texte = f"Code de vérification : {code}\nValide pendant 5 minutes.\n\nPortail scolaire"
-    url = "https://api.brevo.com/v3/smtp/email"
-    payload = {
-        "sender": {"name": sender_name, "email": sender_email},
-        "to": [{"email": addr} for addr in emails],
-        "subject": f"{objet} — Portail scolaire",
-        "textContent": texte,
-    }
-    headers = {
-        "api-key": api_key,
-        "Content-Type": "application/json",
-        "accept": "application/json",
-    }
+
+    if provider == "brevo":
+        if "<" in from_raw and ">" in from_raw:
+            sender_name = from_raw.split("<", 1)[0].strip().strip('"') or "Portail scolaire"
+            sender_email = from_raw.split("<", 1)[1].split(">", 1)[0].strip()
+        else:
+            sender_name = "Portail scolaire"
+            sender_email = from_raw.strip()
+
+        url = "https://api.brevo.com/v3/smtp/email"
+        payload = {
+            "sender": {"name": sender_name, "email": sender_email},
+            "to": [{"email": addr} for addr in emails],
+            "subject": f"{objet} — Portail scolaire",
+            "textContent": texte,
+        }
+        headers = {
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "accept": "application/json",
+        }
+    else:
+        url = "https://api.resend.com/emails"
+        payload = {
+            "from": from_raw,
+            "to": emails,
+            "subject": f"{objet} — Portail scolaire",
+            "text": texte,
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
 
     req = urllib.request.Request(
         url,
@@ -420,10 +442,10 @@ def envoyer_code_verification(
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             if 200 <= resp.status < 300:
                 return True, "OK"
-            return False, f"Brevo HTTP {resp.status}"
+            return False, f"HTTP {resp.status}"
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")
-        return False, f"Brevo HTTP {exc.code} : {detail}"
+        return False, f"{provider.upper()} HTTP {exc.code} : {detail}"
     except Exception as exc:
         return False, f"Erreur réseau : {exc}"
 
@@ -460,7 +482,48 @@ def _get_school_admin_config() -> tuple[str, str, str]:
     return user, email, password
 
 
-def ensure_school_account(data: dict) -> None:
+def _get_database_url() -> str:
+    try:
+        if "database" in st.secrets:
+            url = str(st.secrets["database"].get("url", "")).strip()
+            if url:
+                return url
+    except Exception:
+        pass
+    return str(os.getenv("DATABASE_URL", "")).strip()
+
+
+def _db_connect(db_url: str):
+    if psycopg is None:
+        raise RuntimeError("psycopg n'est pas installé.")
+    return psycopg.connect(db_url, connect_timeout=10)
+
+
+def _init_db_if_needed(db_url: str) -> None:
+    with _db_connect(db_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                create table if not exists public.portal_state (
+                    doc_key text primary key,
+                    payload jsonb not null default '{}'::jsonb,
+                    updated_at timestamptz not null default now()
+                );
+                """
+            )
+        conn.commit()
+
+
+def _normalize_data_dict(raw: dict | None) -> dict:
+    data = json.loads(json.dumps(DEFAULT_DATA))
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            data[k] = v
+    ensure_school_structures(data)
+    return data
+
+
+def ensure_school_account(data: dict, persist: bool = True) -> None:
     users = data.setdefault("users", {})
     school_user, school_email, school_pass = _get_school_admin_config()
     if school_user and school_user not in users and school_pass:
@@ -479,23 +542,75 @@ def ensure_school_account(data: dict) -> None:
             "reset_code": None,
             "reset_expires_at": 0,
         }
-        save_data(data)
+        if persist:
+            save_data(data)
 
 
 def save_data(data: dict) -> None:
     ensure_school_structures(data)
-    DATA_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    db_url = _get_database_url()
+    if not db_url or psycopg is None or Jsonb is None:
+        DATA_PATH.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return
+
+    _init_db_if_needed(db_url)
+    with _db_connect(db_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                insert into public.portal_state (doc_key, payload, updated_at)
+                values (%s, %s, now())
+                on conflict (doc_key) do update
+                set payload = excluded.payload,
+                    updated_at = now();
+                """,
+                (DB_DOC_KEY, Jsonb(data)),
+            )
+        conn.commit()
 
 
 def load_data() -> dict:
-    if not DATA_PATH.exists():
-        DATA_PATH.write_text(json.dumps(DEFAULT_DATA, ensure_ascii=False, indent=2), encoding="utf-8")
-    data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-    for k, v in DEFAULT_DATA.items():
-        data.setdefault(k, json.loads(json.dumps(v)))
-    ensure_school_structures(data)
-    ensure_school_account(data)
-    return data
+    db_url = _get_database_url()
+    if not db_url or psycopg is None:
+        if not DATA_PATH.exists():
+            DATA_PATH.write_text(
+                json.dumps(DEFAULT_DATA, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+        data = _normalize_data_dict(raw)
+        ensure_school_account(data, persist=True)
+        return data
+
+    try:
+        _init_db_if_needed(db_url)
+        with _db_connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "select payload from public.portal_state where doc_key = %s",
+                    (DB_DOC_KEY,),
+                )
+                row = cur.fetchone()
+
+        if row is None:
+            data = _normalize_data_dict(DEFAULT_DATA)
+            ensure_school_account(data, persist=False)
+            save_data(data)
+        else:
+            data = _normalize_data_dict(row[0])
+            ensure_school_account(data, persist=True)
+        return data
+    except Exception as exc:
+        st.warning(f"Base PostgreSQL temporairement inaccessible ({exc}). Repli local.")
+        if DATA_PATH.exists():
+            data = _normalize_data_dict(json.loads(DATA_PATH.read_text(encoding="utf-8")))
+        else:
+            data = _normalize_data_dict(DEFAULT_DATA)
+        ensure_school_account(data, persist=False)
+        return data
 
 
 def normaliser_cours(raw) -> list[dict]:
@@ -1030,13 +1145,14 @@ if st.session_state.current_user is None:
                 save_data(data)
 
                 dests = [u_email, u_recovery_email] if u_recovery_email else [u_email]
-                if envoyer_code_verification(dests, code):
+                ok_mail, err_mail = envoyer_code_verification(dests, code)
+                if ok_mail:
                     st.session_state["ver_user"] = u_name
                     st.session_state["auth_step"] = "verifier"
                     st.session_state["flash_msg"] = "Code envoyé par e-mail (valide 5 minutes)."
                     st.rerun()
                 else:
-                    st.error("L'envoi du code a échoué. Vérifiez la configuration e-mail.")
+                    st.error(f"L'envoi du code a échoué : {err_mail}")
 
     elif step == "verifier":
         render_banner("Vérification", "Validez votre adresse e-mail.")
@@ -1093,10 +1209,11 @@ if st.session_state.current_user is None:
                     rec["verification_code"] = code
                     rec["code_expires_at"] = time.time() + CODE_TTL_SECONDS
                     save_data(data)
-                    if envoyer_code_verification([cible], code, "Récupération"):
+                    ok_mail, err_mail = envoyer_code_verification([cible], code, "Récupération")
+                    if ok_mail:
                         st.success("Nouveau code envoyé.")
                     else:
-                        st.error("Envoi e-mail indisponible.")
+                        st.error(f"Envoi e-mail indisponible : {err_mail}")
 
     elif step == "oublie":
         render_banner("Réinitialisation", "Récupérez l'accès à votre compte.")
@@ -1127,10 +1244,11 @@ if st.session_state.current_user is None:
                     rec["reset_code"] = code
                     rec["reset_expires_at"] = time.time() + CODE_TTL_SECONDS
                     save_data(data)
-                    if envoyer_code_verification([cible], code, "Réinitialisation mot de passe"):
+                    ok_mail, err_mail = envoyer_code_verification([cible], code, "Réinitialisation mot de passe")
+                    if ok_mail:
                         st.success("Code envoyé (valide 5 minutes).")
                     else:
-                        st.error("Envoi e-mail indisponible.")
+                        st.error(f"Envoi e-mail indisponible : {err_mail}")
 
         st.divider()
         rc1, rc2, rc3 = st.columns(3)
@@ -1680,10 +1798,11 @@ with tab_secu:
             user_rec["reset_expires_at"] = time.time() + CODE_TTL_SECONDS
             save_data(data)
             cible = rec_email_actuel if canal_sec == "E-mail de récupération" else email_actuel
-            if cible and envoyer_code_verification([cible], code, "Réinitialisation"):
+            ok_mail, err_mail = envoyer_code_verification([cible], code, "Réinitialisation") if cible else (False, "E-mail absent.")
+            if ok_mail:
                 st.success("Code envoyé par e-mail (valide 5 minutes).")
             else:
-                st.error("E-mail absent ou envoi indisponible.")
+                st.error(f"E-mail absent ou envoi indisponible : {err_mail}")
 
         rc1, rc2, rc3 = st.columns(3)
         r_code = rc1.text_input("Code à 6 chiffres", key="sec_rst_code").strip()
