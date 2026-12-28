@@ -1,4 +1,5 @@
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import html
@@ -16,6 +17,8 @@ from uuid import uuid4
 
 import pandas as pd
 import streamlit as st
+from posthog.contexts import identify_context, new_context
+from posthog_client import get_posthog_client, get_posthog_logger
 
 try:
     import certifi
@@ -515,6 +518,38 @@ def _init_db_once(db_url: str) -> bool:
     return True
 
 
+def distinct_id_utilisateur(username: str) -> str:
+    """Identifiant PostHog stable et pseudonyme, dérivé de la clé du compte."""
+    return hashlib.sha256(f"portail-scolaire:{username}".encode("utf-8")).hexdigest()
+
+
+@contextmanager
+def contexte_utilisateur(username: str):
+    """Attribue à l'utilisateur les événements et les erreurs émis dans le bloc."""
+    client = get_posthog_client()
+    if client is None:
+        yield
+        return
+    with new_context(fresh=True, client=client):
+        identify_context(distinct_id_utilisateur(username))
+        yield
+
+
+def definir_proprietes_personne(username: str, user_rec: dict) -> None:
+    client = get_posthog_client()
+    if client is None:
+        return
+    role = user_rec.get("role", "Élève")
+    proprietes = {"role": role}
+    # Les élèves pouvant être mineurs, ni leur nom d'utilisateur ni leur e-mail ne sont envoyés.
+    if role != "Élève":
+        proprietes["username"] = username
+        if user_rec.get("email"):
+            proprietes["email"] = user_rec["email"]
+    with contexte_utilisateur(username):
+        client.set(properties=proprietes)
+
+
 def _normalize_data_dict(raw: dict | None) -> dict:
     data = json.loads(json.dumps(DEFAULT_DATA))
     if isinstance(raw, dict):
@@ -622,6 +657,13 @@ def load_data(force_refresh: bool = False, ttl_seconds: float = DEFAULT_CACHE_TT
         st.session_state["portal_data_ts"] = time.time()
         return data
     except Exception as exc:
+        client = get_posthog_client()
+        if client:
+            client.capture_exception(exc)
+        get_posthog_logger().warning(
+            "Base PostgreSQL inaccessible, repli local",
+            extra={"error_type": type(exc).__name__},
+        )
         st.warning(f"Base PostgreSQL temporairement inaccessible ({exc}). Repli local.")
         if DATA_PATH.exists():
             data = _normalize_data_dict(json.loads(DATA_PATH.read_text(encoding="utf-8")))
@@ -1055,6 +1097,7 @@ def render_banner(titre: str, sous_titre: str) -> None:
 
 
 data = load_data()
+posthog_client = get_posthog_client()
 st.session_state.setdefault("current_user", None)
 st.session_state.setdefault("historique", {s: {} for s in SEMESTRES})
 st.session_state.setdefault("auth_step", "gate")
@@ -1165,6 +1208,12 @@ if st.session_state.current_user is None:
 
                 dests = [u_email, u_recovery_email] if u_recovery_email else [u_email]
                 ok_mail, err_mail = envoyer_code_verification(dests, code)
+                if posthog_client:
+                    with contexte_utilisateur(u_name):
+                        posthog_client.capture(
+                            event="account_signup_submitted",
+                            properties={"role": u_role, "verification_email_sent": ok_mail},
+                        )
                 if ok_mail:
                     st.session_state["ver_user"] = u_name
                     st.session_state["auth_step"] = "verifier"
@@ -1208,6 +1257,9 @@ if st.session_state.current_user is None:
                 data["users"][v_user] = rec
                 pending.pop(v_user, None)
                 save_data(data)
+                if posthog_client:
+                    with contexte_utilisateur(v_user):
+                        posthog_client.capture(event="account_verified", properties={"role": rec.get("role")})
                 st.session_state["login_user"] = v_user
                 st.session_state["auth_step"] = "connexion"
                 st.session_state.pop("ver_code", None)
@@ -1293,6 +1345,9 @@ if st.session_state.current_user is None:
                 rec["reset_expires_at"] = 0
                 rec["verified"] = True
                 save_data(data)
+                if posthog_client:
+                    with contexte_utilisateur(r_user):
+                        posthog_client.capture(event="password_updated", properties={"method": "reset_login_screen"})
                 st.session_state["login_user"] = r_user
                 st.session_state["auth_step"] = "connexion"
                 st.session_state["flash_msg"] = "Mot de passe réinitialisé."
@@ -1318,6 +1373,7 @@ if st.session_state.current_user is None:
                 if st.button("Se connecter", type="primary", key="btn_login", use_container_width=True):
                     rec = data["users"].get(l_user)
                     if not rec or not verify_password(l_pass, rec["salt"], rec["password_hash"]):
+                        get_posthog_logger().warning("Échec de connexion : identifiants incorrects")
                         st.error("Identifiants incorrects.")
                     elif not rec.get("verified"):
                         st.warning("Compte non vérifié.")
@@ -1325,6 +1381,11 @@ if st.session_state.current_user is None:
                         purger_etat_role()
                         st.session_state.current_user = l_user
                         st.session_state["_role_actif"] = rec["role"]
+                        definir_proprietes_personne(l_user, rec)
+                        get_posthog_logger().info("Connexion réussie", extra={"role": rec["role"]})
+                        if posthog_client:
+                            with contexte_utilisateur(l_user):
+                                posthog_client.capture(event="user_logged_in", properties={"role": rec["role"]})
                         st.rerun()
                 if st.button("Mot de passe oublié ?", key="btn_jump_forgot", use_container_width=True):
                     st.session_state["auth_step"] = "oublie"
@@ -1365,13 +1426,15 @@ col_info, col_logout = st.columns([5, 1.5])
 with col_info:
     school_title = data["school_settings"].get("school_name", "Portail scolaire")
     render_banner(school_title, f"{u_name} — {role}")
-with col_logout:
+with col_logout, contexte_utilisateur(u_name):
     if role in ("Parent", "Établissement", "Admin"):
         eleve_id = st.text_input("Matricule / ID élève", value=eleve_id, key="ctx_eleve_id_top").strip()
     if st.button("Actualiser", key="btn_refresh_top", use_container_width=True):
         data = load_data(force_refresh=True)
         st.rerun()
     if st.button("Déconnexion", key="btn_logout_top", use_container_width=True):
+        if posthog_client:
+            posthog_client.capture(event="user_logged_out", properties={"role": role})
         purger_etat_role()
         st.session_state.current_user = None
         st.session_state["auth_step"] = "gate"
@@ -1392,7 +1455,7 @@ tabs = st.tabs(onglets)
 tab_infos, tab_edt, tab_notes, tab_calc, tab_bull, tab_secu = tabs[:6]
 tab_admin = tabs[6] if is_school_admin else None
 
-with tab_infos:
+with tab_infos, contexte_utilisateur(u_name):
     infos_visibles = (
         list(data["infos"])
         if role != "Professeur"
@@ -1423,6 +1486,11 @@ with tab_infos:
             if peut_supprimer and st.button("Supprimer", key=f"del_{role}_{item['id']}"):
                 data["infos"] = [x for x in data["infos"] if x.get("id") != item["id"]]
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(
+                        event="announcement_deleted",
+                        properties={"role": role, "announcement_type": item.get("type_info")},
+                    )
                 st.rerun()
 
     if is_school_admin or role == "Professeur":
@@ -1464,11 +1532,23 @@ with tab_infos:
                     },
                 )
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(
+                        event="announcement_published",
+                        properties={
+                            "role": role,
+                            "announcement_type": type_info,
+                            "class_level": classe_info,
+                            "subject": matiere_info,
+                            "has_photo": bool(photo_path),
+                            "has_audio": bool(audio_path),
+                        },
+                    )
                 st.rerun()
             else:
                 st.error("Titre et détails obligatoires.")
 
-with tab_edt:
+with tab_edt, contexte_utilisateur(u_name):
     st.subheader("Emploi du temps")
     classes_edt = list(dict.fromkeys(list(data.get("official_schedule", {}).keys()) + ALL_CLASSES))
     classe_edt = st.selectbox("Classe", classes_edt, key=f"edt_cls_{role}")
@@ -1512,11 +1592,16 @@ with tab_edt:
                     normaliser_cours(data["official_schedule"][classe_edt]) + [nouveau_cours]
                 )
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(
+                        event="schedule_course_added",
+                        properties={"role": role, "class_level": classe_edt, "day": jour_c, "subject": mat_c},
+                    )
                 st.rerun()
             else:
                 st.error("Indiquez l'intitulé du cours.")
 
-with tab_notes:
+with tab_notes, contexte_utilisateur(u_name):
     st.subheader("Notes")
     cible_eleve = eleve_id or u_name
     notes_eleve = data.get("official_grades", {}).get(cible_eleve, {})
@@ -1526,7 +1611,7 @@ with tab_notes:
     else:
         st.info("Aucune note enregistrée pour le moment.")
 
-with tab_calc:
+with tab_calc, contexte_utilisateur(u_name):
     st.subheader("Calculateur de moyenne")
 
     persisted_hist = data.get("personal_grades", {}).get(u_name, {})
@@ -1575,6 +1660,16 @@ with tab_calc:
                 notes=notes_saisies,
                 moyenne=moy,
             )
+            if posthog_client:
+                posthog_client.capture(
+                    event="grade_average_simulated",
+                    properties={
+                        "role": role,
+                        "semester": semestre,
+                        "evaluation": evaluation,
+                        "class_level": classe_calc,
+                    },
+                )
             st.success(f"Enregistré : {semestre} — {evaluation} = {moy:.2f} / 20")
             st.rerun()
 
@@ -1658,6 +1753,16 @@ with tab_calc:
                         "updated_at": int(time.time()),
                     }
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(
+                        event="official_grades_saved",
+                        properties={
+                            "role": role,
+                            "semester": semestre_off,
+                            "class_level": classe_off,
+                            "subject_count": len(notes_off),
+                        },
+                    )
                 moy_off, _ = calculer_moyenne_officielle_eleve(data, eleve_sel, classe_off, semestre_off)
                 st.success(f"Moyenne officielle : {moy_off:.2f} / 20")
                 st.rerun()
@@ -1687,7 +1792,7 @@ with tab_calc:
                 else:
                     st.metric(f"Officielle — {s}", "—")
 
-with tab_bull:
+with tab_bull, contexte_utilisateur(u_name):
     st.subheader("Encadrement & Bulletins scolaires")
     students_map = data.get("students", {})
     if role == "Élève":
@@ -1723,6 +1828,11 @@ with tab_bull:
                 }
             )
             save_data(data)
+            if posthog_client:
+                posthog_client.capture(
+                    event="conduct_record_saved",
+                    properties={"role": role, "semester": sem_sel, "has_observation": bool(obs_txt.strip())},
+                )
             st.success("Encadrement enregistré.")
             st.rerun()
 
@@ -1740,24 +1850,32 @@ with tab_bull:
         decision_txt = st.text_input("Décision du conseil de classe", key=f"bul_dec_{role}") if is_school_admin else ""
         html_bul = generer_bulletin_html(data["school_settings"], bulletin, decision_txt)
         d1, d2 = st.columns(2)
-        d1.download_button(
+        if d1.download_button(
             "Télécharger le bulletin (HTML imprimable)",
             data=html_bul.encode("utf-8"),
             file_name=f"bulletin_{mat_sel}_{sem_sel.replace(' ', '_')}.html",
             mime="text/html",
             use_container_width=True,
-        )
-        d2.download_button(
+        ) and posthog_client:
+            posthog_client.capture(
+                event="report_card_downloaded",
+                properties={"role": role, "semester": sem_sel, "format": "html"},
+            )
+        if d2.download_button(
             "Télécharger les notes (CSV)",
             data=df_bul.to_csv(index=False).encode("utf-8"),
             file_name=f"notes_{mat_sel}_{sem_sel.replace(' ', '_')}.csv",
             mime="text/csv",
             use_container_width=True,
-        )
+        ) and posthog_client:
+            posthog_client.capture(
+                event="report_card_downloaded",
+                properties={"role": role, "semester": sem_sel, "format": "csv"},
+            )
     else:
         st.info("Aucune note officielle enregistrée pour générer le bulletin.")
 
-with tab_secu:
+with tab_secu, contexte_utilisateur(u_name):
     st.subheader("Sécurité du compte")
     email_actuel = user_rec.get("email", "")
     rec_email_actuel = user_rec.get("recovery_email", "")
@@ -1811,6 +1929,8 @@ with tab_secu:
                 user_rec["salt"] = salt
                 user_rec["password_hash"] = pwd_hash
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(event="password_updated", properties={"method": "change"})
                 st.success("Mot de passe mis à jour.")
     else:
         canal_sec = st.selectbox(
@@ -1848,10 +1968,12 @@ with tab_secu:
                 user_rec["reset_code"] = None
                 user_rec["reset_expires_at"] = 0
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(event="password_updated", properties={"method": "reset_security_tab"})
                 st.success("Mot de passe réinitialisé.")
 
 if tab_admin is not None:
-    with tab_admin:
+    with tab_admin, contexte_utilisateur(u_name):
         st.subheader("Paramètres de l'établissement")
         s_cfg = data["school_settings"]
         sc1, sc2, sc3 = st.columns(3)
@@ -1876,6 +1998,15 @@ if tab_admin is not None:
         st.subheader("Import et matricules")
         if ROSTERS_DIR.exists() and st.button("Importer le dossier classes_csv/*.csv", key="btn_imp_dir"):
             rapport = importer_dossier_classes(data)
+            if posthog_client and sum(rapport.values()):
+                posthog_client.capture(
+                    event="students_enrolled",
+                    properties={
+                        "source": "folder",
+                        "student_count": sum(rapport.values()),
+                        "class_count": len(rapport),
+                    },
+                )
             st.success(f"Import terminé : {rapport}")
             st.rerun()
 
@@ -1898,6 +2029,11 @@ if tab_admin is not None:
                 df_in.columns = [str(c).strip().lower() for c in df_in.columns]
                 nb, crees = inscrire_lot_eleves(data, df_in.to_dict(orient="records"), classe_import)
                 if nb:
+                    if posthog_client:
+                        posthog_client.capture(
+                            event="students_enrolled",
+                            properties={"source": "csv_file", "student_count": nb, "class_level": classe_import},
+                        )
                     st.success(f"{nb} matricule(s) généré(s) pour {classe_import}.")
                     st.dataframe(pd.DataFrame(crees)[["matricule", "nom", "prenom", "date_naissance", "classe"]], use_container_width=True)
                 else:
@@ -1923,6 +2059,11 @@ if tab_admin is not None:
                         )
                 nb, crees = inscrire_lot_eleves(data, lignes_lot, classe_import)
                 if nb:
+                    if posthog_client:
+                        posthog_client.capture(
+                            event="students_enrolled",
+                            properties={"source": "pasted_text", "student_count": nb, "class_level": classe_import},
+                        )
                     st.success(f"{nb} matricule(s) généré(s) pour {classe_import}.")
                     st.dataframe(pd.DataFrame(crees)[["matricule", "nom", "prenom", "date_naissance", "classe"]], use_container_width=True)
                 else:
@@ -1973,6 +2114,15 @@ if tab_admin is not None:
                         ),
                     }
                 save_data(data)
+                if posthog_client:
+                    posthog_client.capture(
+                        event="student_record_updated",
+                        properties={
+                            "status": nouveau_statut,
+                            "class_level": nouvelle_cls,
+                            "class_changed": ancienne_cls != nouvelle_cls,
+                        },
+                    )
                 st.success(f"Fiche {mat_tr} mise à jour.")
                 st.rerun()
 

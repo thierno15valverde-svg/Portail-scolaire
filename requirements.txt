@@ -1,4 +1,9 @@
 pandas
 Pillow
 psycopg[binary]
-streamlit
+streamlit>=1.69
+posthog>=8,<9
+python-dotenv>=1.0.0
+opentelemetry-sdk>=1.46
+opentelemetry-exporter-otlp-proto-http>=1.46
+opentelemetry-instrumentation-logging>=0.67b0
